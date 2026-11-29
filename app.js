@@ -63,9 +63,10 @@
   }
 
   // ---------- Screens ----------
-  let G = null, paused = false, screen = 'title';
+  let G = null, paused = false, screen = 'title', backTo = null;
   function show(name) {
     screen = name;
+    if (name !== 'title') backTo = null;
     for (const id of ['title', 'map', 'world', 'game', 'shop']) $(`#${id}`).hidden = id !== name;
     if (name === 'shop') buildShop();
     if (name === 'title') buildTitle();
@@ -142,7 +143,7 @@
       $('#nextLabel').textContent = lastLevel ? 'לעולם הבא' : 'לשלב הבא';
       $('#winHero').src = hydra.heroNow();
       $('#nextBtn').hidden = lastLevel && lastWorld;
-      $('#win').hidden = false;
+      heroIcons(); $('#win').hidden = false;
       for (let i = 0; i < stars; i++) setTimeout(() => sfx.tone(880 + i * 220, 0.18, 'triangle', 0.1), 380 + i * 300);
     }, delay);
   }
@@ -157,7 +158,7 @@
     box.innerHTML = `<div class="pick-ask">לקחת אותו לקרב? בוחרים ראש להחליף:</div><div class="pick-row">${
       on.map((h) => `<button class="pick-head" data-h="${h}"><img src="${H.headURL(h)}" alt=""><small>${H.HEADS[h].name.replace('ראש ', '')}</small></button>`).join('')}</div>`;
     for (const b of box.querySelectorAll('.pick-head')) {
-      b.addEventListener('click', () => { sfx.init(); sfx.power(); H.swapHead(id, b.dataset.h); buildUnlockPick(id); });
+      b.addEventListener('click', () => { sfx.init(); sfx.power(); H.swapHead(id, b.dataset.h); buildUnlockPick(id); heroIcons(); });
     }
   }
   function lose() {
@@ -167,7 +168,7 @@
     store.save();
     sfx.lose();
     $('#loseImg').src = G.ch.src;
-    setTimeout(() => { if (G && G.state === 'dying') { G.state = 'lost'; $('#lose').hidden = false; } }, 1400);
+    setTimeout(() => { if (G && G.state === 'dying') { G.state = 'lost'; heroIcons(); $('#lose').hidden = false; } }, 1400);
   }
   let wakeLock = null;
   function keepAwake() {
@@ -191,13 +192,17 @@
   const coinText = () => `🪙 ${store.data.coins || 0}`;
   function buildTitle() {
     game.buildTitle();
+    const bl = $('#backToLevel');
+    bl.hidden = !backTo;
+    if (backTo) bl.innerHTML = `▶ ${backTo.label} <b>${backTo.w + 1}-${backTo.l + 1}</b>`;
+    $('#playBtn').textContent = backTo ? 'לקרב!' : 'שחק!';
     $('#titleCoins').textContent = coinText();
     $('#muteBtn').textContent = store.data.muted ? '🔇' : '🔊';
   }
 
   // ---------- Worlds: a list of world portals, and each world's own screen with its levels ----------
-  const worldOpen = (w) => w === 0 || (rec().stars[`${w}-5`] || 0) > 0;
-  const levelOpen = (w, l) => (l === 0 ? worldOpen(w) : (rec().stars[`${w + 1}-${l}`] || 0) > 0);
+  const worldOpen = (w) => w === 0 || game.testOn() || (rec().stars[`${w}-5`] || 0) > 0;
+  const levelOpen = (w, l) => (l === 0 ? worldOpen(w) : game.testOn() || (rec().stars[`${w + 1}-${l}`] || 0) > 0);
   const starsIn = (w) => game.worlds[w].levels.reduce((n, _, l) => n + (rec().stars[`${w + 1}-${l + 1}`] || 0), 0);
   function currentMapWorld() {
     let w = rec().mapWorld;
@@ -311,7 +316,9 @@
   for (const t of document.querySelectorAll('#shop .tab')) t.addEventListener('click', () => { sfx.init(); sfx.tap(); shopTab = t.dataset.tab; buildShop(); });
 
   // ---------- Pause and help ----------
+  const heroIcons = () => { const src = hydra.heroNow(); for (const im of document.querySelectorAll('.hero-ic')) im.src = src; };
   function togglePause(on) {
+    if (on) heroIcons();
     if (screen !== 'game' || !G || G.state === 'won' || G.state === 'lost' || G.state === 'dying') return;
     paused = on;
     $('#pause').hidden = !on;
@@ -332,7 +339,19 @@
 
   // ---------- Buttons ----------
   const on = (id, fn) => $(id).addEventListener('click', (e) => { sfx.init(); sfx.tap(); fn(e); });
-  on('#playBtn', () => { goFullscreen(); show('map'); });
+  on('#playBtn', () => { goFullscreen(); if (backTo) { const b = backTo; backTo = null; playLevel(b.w, b.l); } else show('map'); });
+  on('#backToLevel', () => { goFullscreen(); if (backTo) { const b = backTo; backTo = null; playLevel(b.w, b.l); } });
+  // To the heads (the title) in the middle of a level or after it; then straight back to the fight.
+  function toHeads(w, l, label) {
+    paused = false; hideOverlays(); G = null;
+    show('title');
+    backTo = { w, l, label };
+    buildTitle();
+  }
+  function nextOf(w, l) { return l + 1 < game.worlds[w].levels.length ? [w, l + 1] : w + 1 < game.worlds.length ? [w + 1, 0] : [w, l]; }
+  on('#pauseHeadsBtn', () => toHeads(G.w, G.l, 'מתחילים מחדש שלב'));
+  on('#loseHeadsBtn', () => toHeads(G.w, G.l, 'מנסים שוב שלב'));
+  on('#winHeadsBtn', () => { const [w, l] = nextOf(G.w, G.l); if (w !== G.w) { rec().mapWorld = w; store.save(); } toHeads(w, l, w === G.w && l === G.l ? 'שוב שלב' : 'השלב הבא'); });
   on('#mapBack', () => show('title'));
   on('#shopBtn', openShop);
   on('#mapShop', openShop);
@@ -345,7 +364,6 @@
   $('#pause').addEventListener('click', (e) => { if (e.target.id === 'pause') { sfx.tap(); togglePause(false); } });
   on('#restartBtn', () => playLevel(G.w, G.l));
   on('#pauseMapBtn', () => { paused = false; hideOverlays(); show('world'); });
-  on('#pauseHomeBtn', () => { paused = false; hideOverlays(); show('title'); });
   on('#pauseMuteBtn', () => { store.data.muted = !store.data.muted; store.save(); $('#pauseMuteBtn').classList.toggle('muted', !!store.data.muted); });
   on('#ctrlInfoBtn', showHelp);
   on('#ctrlInfoClose', () => { $('#ctrlInfo').hidden = true; if (paused) $('#pause').hidden = false; });
